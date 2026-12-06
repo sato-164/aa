@@ -1,1 +1,337 @@
 
+name: Build APK
+
+# スマホだけで作れるようにした1ファイル版。
+# このファイルを .github/workflows/build.yml として置くだけで、
+# アプリのソース生成 → ビルド → Releasesへapk公開 まで自動で行います。
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate project files
+        run: |
+          mkdir -p "proj/"
+          cat > "proj/settings.gradle" <<'CPEOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "ChallengePadTools"
+          include ':app'
+          CPEOF
+          mkdir -p "proj/"
+          cat > "proj/build.gradle" <<'CPEOF'
+          plugins {
+              id 'com.android.application' version '8.7.3' apply false
+          }
+          CPEOF
+          mkdir -p "proj/"
+          cat > "proj/gradle.properties" <<'CPEOF'
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=false
+          CPEOF
+          mkdir -p "proj/app"
+          cat > "proj/app/build.gradle" <<'CPEOF'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'jp.example.cptools'
+              compileSdk 34
+
+              defaultConfig {
+                  applicationId 'jp.example.cptools'
+                  // チャレンジパッド3は Android 7.0 (API 24)
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                  }
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_1_8
+                  targetCompatibility JavaVersion.VERSION_1_8
+              }
+          }
+          CPEOF
+          mkdir -p "proj/app/src/main"
+          cat > "proj/app/src/main/AndroidManifest.xml" <<'CPEOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <application
+                  android:allowBackup="false"
+                  android:icon="@drawable/ic_launcher"
+                  android:label="@string/app_name"
+                  android:theme="@android:style/Theme.DeviceDefault.Light">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+              </application>
+
+          </manifest>
+          CPEOF
+          mkdir -p "proj/app/src/main/res/values"
+          cat > "proj/app/src/main/res/values/strings.xml" <<'CPEOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">チャレパ3ツール</string>
+          </resources>
+          CPEOF
+          mkdir -p "proj/app/src/main/res/drawable"
+          cat > "proj/app/src/main/res/drawable/ic_launcher.xml" <<'CPEOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:fillColor="#1E88E5"
+                  android:pathData="M0,0h108v108h-108z" />
+              <path
+                  android:fillColor="#FFFFFF"
+                  android:pathData="M24,30h60a6,6 0 0 1 6,6v36a6,6 0 0 1 -6,6h-60a6,6 0 0 1 -6,-6v-36a6,6 0 0 1 6,-6z" />
+              <path
+                  android:fillColor="#1E88E5"
+                  android:pathData="M30,38h48v32h-48z" />
+              <path
+                  android:fillColor="#FFFFFF"
+                  android:pathData="M84,54m-3,0a3,3 0 1 1 6,0a3,3 0 1 1 -6,0" />
+          </vector>
+          CPEOF
+          mkdir -p "proj/app/src/main/java/jp/example/cptools"
+          cat > "proj/app/src/main/java/jp/example/cptools/MainActivity.java" <<'CPEOF'
+          package jp.example.cptools;
+
+          import android.app.Activity;
+          import android.app.ActivityManager;
+          import android.app.DownloadManager;
+          import android.content.ActivityNotFoundException;
+          import android.content.Intent;
+          import android.graphics.Typeface;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.Environment;
+          import android.os.StatFs;
+          import android.provider.Settings;
+          import android.util.DisplayMetrics;
+          import android.util.TypedValue;
+          import android.view.Gravity;
+          import android.view.ViewGroup;
+          import android.widget.Button;
+          import android.widget.FrameLayout;
+          import android.widget.LinearLayout;
+          import android.widget.ScrollView;
+          import android.widget.TextView;
+          import android.widget.Toast;
+
+          import java.util.Locale;
+
+          /**
+           * チャレンジパッド3向けの小さなツール。
+           * ・端末情報の表示（Android版、ビルド番号、RAM、空き容量、提供元不明アプリの許可状態など）
+           * ・設定画面へのショートカット（標準の設定アプリで隠れている画面を直接開く）
+           */
+          public class MainActivity extends Activity {
+
+              private LinearLayout root;
+              private TextView info;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  int pad = dp(16);
+                  DisplayMetrics dm = getResources().getDisplayMetrics();
+                  int width = Math.min(dm.widthPixels - pad * 2, dp(640));
+
+                  ScrollView scroll = new ScrollView(this);
+                  root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setPadding(0, pad, 0, pad);
+                  scroll.addView(root, new FrameLayout.LayoutParams(
+                          width, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL));
+                  setContentView(scroll);
+
+                  TextView title = new TextView(this);
+                  title.setText("チャレパ3ツール");
+                  title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
+                  title.setTypeface(Typeface.DEFAULT_BOLD);
+                  root.addView(title);
+
+                  info = new TextView(this);
+                  info.setTypeface(Typeface.MONOSPACE);
+                  info.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                  info.setPadding(0, pad, 0, pad);
+                  info.setTextIsSelectable(true);
+                  root.addView(info);
+
+                  addHeader("設定ショートカット");
+                  addAction("設定", Settings.ACTION_SETTINGS);
+                  addAction("Wi-Fi", Settings.ACTION_WIFI_SETTINGS);
+                  addAction("セキュリティ（提供元不明のアプリ）", Settings.ACTION_SECURITY_SETTINGS);
+                  addAction("開発者向けオプション", Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS);
+                  addAction("タブレット情報", Settings.ACTION_DEVICE_INFO_SETTINGS);
+                  addAction("アプリ（すべて）", Settings.ACTION_MANAGE_ALL_APPLICATIONS_SETTINGS);
+                  addAction("ホームアプリ（ランチャー切替）", Settings.ACTION_HOME_SETTINGS);
+                  addAction("画面", Settings.ACTION_DISPLAY_SETTINGS);
+                  addAction("ストレージ", Settings.ACTION_INTERNAL_STORAGE_SETTINGS);
+                  addAction("日付と時刻", Settings.ACTION_DATE_SETTINGS);
+                  addAction("言語", Settings.ACTION_LOCALE_SETTINGS);
+
+                  addHeader("ダウンロード");
+                  addIntent("ダウンロード一覧（apkはここからタップして入れる）",
+                          new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS));
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      addIntent("このアプリの提供元不明許可",
+                              new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                      Uri.parse("package:" + getPackageName())));
+                  }
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  info.setText(buildInfo());
+              }
+
+              // ---- 端末情報 ----
+
+              private String buildInfo() {
+                  StringBuilder s = new StringBuilder();
+                  row(s, "Android", Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");
+                  row(s, "セキュリティパッチ", Build.VERSION.SECURITY_PATCH);
+                  row(s, "ビルド番号", Build.DISPLAY);
+                  row(s, "機種", Build.MANUFACTURER + " " + Build.MODEL);
+                  row(s, "デバイス/ボード", Build.DEVICE + " / " + Build.BOARD);
+                  row(s, "ブートローダー", Build.BOOTLOADER);
+                  row(s, "TYPE/TAGS", Build.TYPE + " / " + Build.TAGS);
+                  row(s, "Fingerprint", Build.FINGERPRINT);
+
+                  DisplayMetrics dm = getResources().getDisplayMetrics();
+                  row(s, "画面", dm.widthPixels + "x" + dm.heightPixels + " (" + dm.densityDpi + "dpi)");
+
+                  ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+                  ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+                  am.getMemoryInfo(mi);
+                  row(s, "RAM(空き/合計)", mb(mi.availMem) + " / " + mb(mi.totalMem) + " MB");
+
+                  StatFs st = new StatFs(Environment.getDataDirectory().getPath());
+                  row(s, "ストレージ(空き/合計)", mb(st.getAvailableBytes()) + " / " + mb(st.getTotalBytes()) + " MB");
+
+                  if (Build.VERSION.SDK_INT < 26) {
+                      int on = Settings.Secure.getInt(getContentResolver(), "install_non_market_apps", 0);
+                      row(s, "提供元不明のアプリ", on == 1 ? "許可(ON)" : "不許可(OFF)");
+                  } else {
+                      row(s, "提供元不明のアプリ", "アプリごとの設定（下のボタンから確認）");
+                  }
+                  return s.toString();
+              }
+
+              private static void row(StringBuilder s, String key, String value) {
+                  s.append(key).append(": ").append(value).append('\n');
+              }
+
+              private static String mb(long bytes) {
+                  return String.format(Locale.US, "%d", bytes / (1024 * 1024));
+              }
+
+              // ---- UI部品 ----
+
+              private void addHeader(String text) {
+                  TextView t = new TextView(this);
+                  t.setText(text);
+                  t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+                  t.setTypeface(Typeface.DEFAULT_BOLD);
+                  t.setPadding(0, dp(16), 0, dp(4));
+                  root.addView(t);
+              }
+
+              private void addAction(final String label, final String action) {
+                  addIntent(label, new Intent(action));
+              }
+
+              private void addIntent(final String label, final Intent intent) {
+                  Button b = new Button(this);
+                  b.setText(label);
+                  b.setAllCaps(false);
+                  b.setMinHeight(dp(56));
+                  b.setOnClickListener(v -> launch(label, intent));
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                  lp.topMargin = dp(6);
+                  root.addView(b, lp);
+              }
+
+              private void launch(String label, Intent intent) {
+                  try {
+                      startActivity(intent);
+                  } catch (ActivityNotFoundException | SecurityException e) {
+                      Toast.makeText(this, label + " は開けませんでした（この端末にその画面がありません）",
+                              Toast.LENGTH_LONG).show();
+                  }
+              }
+
+              private int dp(float v) {
+                  return (int) TypedValue.applyDimension(
+                          TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics());
+              }
+          }
+          CPEOF
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: android-actions/setup-android@v3
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.9
+
+      - name: Build debug APK
+        working-directory: proj
+        run: gradle assembleDebug --no-daemon
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}" proj/app/build/outputs/apk/debug/app-debug.apk --target "${{ github.sha }}" --title "ChallengePadTools build ${{ github.run_number }}" --notes "debug apk (Android 7.0 / API 24)"
